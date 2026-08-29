@@ -1,0 +1,23 @@
+{
+  "title": "Mullvad VPN",
+  "settings": {
+    "poll_seconds": {
+      "label": "Status poll interval (seconds)",
+      "description": "How often the tunnel state is refreshed from the mullvad daemon."
+    },
+    "bar_label": {
+      "label": "Bar widget label",
+      "description": "What the bar pill shows next to the shield when connected.",
+      "options": {
+        "country_code": "Country code (SE)",
+        "country": "Country name (Sweden)",
+        "city": "City (Gothenburg)",
+        "none": "Icon only"
+      }
+    },
+    "show_map": {
+      "label": "Show the ASCII world map",
+      "description": "Draw an equirectangular ASCII map in the panel with a marker on the exit relay."
+    }
+  }
+}

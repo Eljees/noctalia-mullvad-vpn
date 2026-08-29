@@ -1,0 +1,66 @@
+# Mullvad VPN — connect/disconnect, country & city relay picker, kill switch,
+# and an ASCII world map of the exit relay.
+#
+#   [[service]]  service.luau  — polls `mullvad`, owns all shell-outs, publishes state
+#   [[widget]]   bar.luau      — status pill; opens the panel
+#   [[panel]]    panel.luau    — the full control surface
+#
+# Manage on a running instance:  noctalia msg plugins
+# Open the panel:                noctalia msg panel-toggle thefuzz/mullvad-vpn:panel
+
+id = "thefuzz/mullvad-vpn"
+name = "Mullvad VPN"
+version = "1.0.0"
+plugin_api = 24
+author = "thefuzz"
+license = "MIT"
+dependencies = ["mullvad"]
+tags = ["vpn", "network", "privacy"]
+icon = "shield-lock"
+description = "Control Mullvad VPN: connect, pick a country/city relay, kill switch, and an ASCII world map of your exit."
+
+[[setting]]
+key = "poll_seconds"
+type = "int"
+label_key = "settings.poll_seconds.label"
+description_key = "settings.poll_seconds.description"
+default = 3
+min = 1
+max = 30
+
+[[setting]]
+key = "bar_label"
+type = "select"
+label_key = "settings.bar_label.label"
+description_key = "settings.bar_label.description"
+default = "country_code"
+options = [
+  { value = "country_code", label_key = "settings.bar_label.options.country_code" },
+  { value = "country", label_key = "settings.bar_label.options.country" },
+  { value = "city", label_key = "settings.bar_label.options.city" },
+  { value = "none", label_key = "settings.bar_label.options.none" },
+]
+
+[[setting]]
+key = "show_map"
+type = "bool"
+label_key = "settings.show_map.label"
+description_key = "settings.show_map.description"
+default = true
+
+[[service]]
+id = "service"
+entry = "service.luau"
+
+[[widget]]
+id = "bar"
+entry = "bar.luau"
+
+[[panel]]
+id = "panel"
+entry = "panel.luau"
+width = 460
+height = 880
+placement = "attached"
+position = "auto"
+open_near_click = true

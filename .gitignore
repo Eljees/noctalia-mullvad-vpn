@@ -1,0 +1,11 @@
+# editor / OS cruft
+*.swp
+*~
+.DS_Store
+
+# luau-lsp
+.luaurc.local
+
+# local scratch
+/tmp/
+*.log
