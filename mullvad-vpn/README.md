@@ -71,8 +71,12 @@ Then add the **Mullvad VPN** widget in Settings → Bar, or open the panel with
 
 - `status listen` has no JSON output, so state is polled and also refreshed
   immediately after every action.
-- `relay list` is thousands of lines; it's consumed line-by-line with
-  `noctalia.runStream` to stay inside the Luau per-callback CPU budget.
+- `relay list` is ~700 lines, mostly per-server detail. An `awk` prefilter
+  collapses each city to one line with its server count (`srv=N`) and drops the
+  rest (~140 lines), so it's pulled in a single `noctalia.runAsync` call and
+  parsed in one pass — small enough for the Luau per-callback CPU budget.
+  (Streaming it line-by-line overflowed the runtime's 64-event queue and
+  silently dropped relays, so the picker was missing regions.)
 - The map's land mask is a static precomputed grid rendered with half-block
   glyphs (`█ ▀ ▄`) for 2× vertical detail; only the marker overlay is dynamic.
   The **marker position** is accurate — the relay's real coordinates from

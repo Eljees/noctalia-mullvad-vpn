@@ -77,7 +77,7 @@ mullvad account login <your-account-number>
 Three entries share state through `noctalia.state`:
 
 - **`mullvad-vpn/service.luau`** — the only entry that runs commands. Polls
-  `mullvad status --json`, streams `mullvad relay list`, reads `relay get` and
+  `mullvad status --json`, parses an `awk`-condensed `mullvad relay list`, reads `relay get` and
   the toggle getters, and runs connect / disconnect / `relay set location` /
   toggle actions from a serial queue. Publishes `mullvad.status`,
   `mullvad.relays`, `mullvad.coords`, `mullvad.selected`, `mullvad.settings`.

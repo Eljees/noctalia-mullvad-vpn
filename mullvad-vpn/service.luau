@@ -108,60 +108,55 @@ local function parseStatus(out)
   publishStatus()
 end
 
--- `mullvad relay list` is thousands of lines — parsing it in one runAsync
--- callback blows the Luau CPU budget. Stream it instead: one tiny match per
--- line, and finalise when the stream goes idle (detected in update()).
-local rl = nil          -- { list, byCode, cur, curCity } while streaming
-local rlActive = false
-local rlLastMs = 0
+-- `mullvad relay list` is ~700 lines, most of them per-server detail we don't
+-- need. An `awk` prefilter collapses each city to one line carrying its server
+-- count (`srv=N`) and drops the rest, leaving ~140 lines — small enough to pull
+-- in a single runAsync callback and parse in one pass, well inside the Luau
+-- per-callback CPU budget. (Streaming it line-by-line overflowed the runtime's
+-- event queue and silently dropped relays, so the picker was missing regions.)
+local RELAY_LIST_CMD = "mullvad relay list | awk '"
+  .. [[/^[A-Za-z].*\([a-z][a-z]\)[ \t]*$/ { if (c != "") print c "\tsrv=" n; c = ""; print; next } ]]
+  .. [[/^\t[^\t]/ { if (c != "") print c "\tsrv=" n; c = $0; n = 0; next } ]]
+  .. [[/^\t\t/ { n++; next } ]]
+  .. [[END { if (c != "") print c "\tsrv=" n }]]
+  .. "'"
 
-local function rlLine(raw)
-  raw = raw:gsub("\r$", "")
-  local s = noctalia.string.trim(raw)
-  if s == "" then return end
+local function parseRelayList(out)
+  if not out or noctalia.string.trim(out) == "" then return end
 
-  local lead = raw:match("^[\t ]*") or ""
-  local depth
-  if lead:find("\t") then
-    depth = select(2, lead:gsub("\t", ""))
-  else
-    depth = math.floor(#lead / 4)
-  end
-
-  if depth == 0 then
-    local name, code = s:match("^(.-)%s+%((%a%a)%)$")
-    if name then
-      code = string.lower(code)
-      if rl.byCode[code] then
-        rl.cur, rl.curCity = rl.byCode[code], nil
-      else
-        rl.cur = { name = noctalia.string.trim(name), code = code, cities = {} }
-        rl.list[#rl.list + 1] = rl.cur
-        rl.byCode[code] = rl.cur
-        rl.curCity = nil
+  local list, byCode, cur = {}, {}, nil
+  for raw in out:gmatch("[^\n]+") do
+    local lead = raw:match("^\t*") or ""
+    local s = noctalia.string.trim(raw)
+    if s ~= "" then
+      if #lead == 0 then
+        local name, code = s:match("^(.-)%s+%((%a%a)%)$")
+        if name then
+          code = string.lower(code)
+          cur = byCode[code]
+          if not cur then
+            cur = { name = noctalia.string.trim(name), code = code, cities = {} }
+            list[#list + 1] = cur
+            byCode[code] = cur
+          end
+        end
+      elseif cur then
+        local cname, ccode = s:match("^(.-)%s+%((%a%a%a)%)")
+        if cname then
+          local la1, ns, lo1, ew = s:match("@%s*(%-?[%d%.]+)°([NS]),%s*(%-?[%d%.]+)°([EW])")
+          local lat = la1 and tonumber(la1) * (ns == "N" and 1 or -1) or nil
+          local lon = lo1 and tonumber(lo1) * (ew == "E" and 1 or -1) or nil
+          cur.cities[#cur.cities + 1] = {
+            name = noctalia.string.trim(cname),
+            code = string.lower(ccode),
+            lat = lat, lon = lon,
+            servers = tonumber(s:match("srv=(%d+)")) or 0,
+          }
+        end
       end
     end
-  elseif depth == 1 and rl.cur then
-    local cname, ccode = s:match("^(.-)%s+%((%a%a%a)%)")
-    if cname then
-      local la1, ns, lo1, ew = s:match("@%s*(%-?[%d%.]+)°([NS]),%s*(%-?[%d%.]+)°([EW])")
-      local lat = la1 and tonumber(la1) * (ns == "N" and 1 or -1) or nil
-      local lon = lo1 and tonumber(lo1) * (ew == "E" and 1 or -1) or nil
-      rl.curCity = {
-        name = noctalia.string.trim(cname),
-        code = string.lower(ccode),
-        lat = lat, lon = lon, servers = 0,
-      }
-      rl.cur.cities[#rl.cur.cities + 1] = rl.curCity
-    end
-  elseif depth >= 2 and rl.curCity then
-    rl.curCity.servers += 1   -- the UI only shows the count
   end
-end
-
-local function rlFinalize()
-  if not rlActive then return end
-  local list = rl and rl.list or {}
+  if #list == 0 then return end
 
   coords = {}
   for _, c in ipairs(list) do
@@ -179,9 +174,6 @@ local function rlFinalize()
   noctalia.state.set("mullvad.relays", list)
   noctalia.state.set("mullvad.coords", coords)
   publishStatus()
-
-  rl = nil
-  rlActive = false
 end
 
 local function parseRelayGet(out)
@@ -221,18 +213,9 @@ local function refreshStatus()
 end
 
 local function refreshRelays()
-  if rlActive then return end
-  rl = { list = {}, byCode = {}, cur = nil, curCity = nil }
-  rlActive = true
-  rlLastMs = noctalia.nowMs()
-  local ok = noctalia.runStream("mullvad relay list", function(line)
-    rlLastMs = noctalia.nowMs()
-    rlLine(line)
-  end)
-  if not ok then
-    rl = nil
-    rlActive = false
-  end
+  noctalia.runAsync(RELAY_LIST_CMD, function(res)
+    if res.exitCode == 0 then parseRelayList(res.stdout) end
+  end, 15000)
 end
 
 local function refreshSelected()
@@ -333,13 +316,6 @@ noctalia.state.watch("mullvad.cmd", handleCommand)
 -- ── lifecycle ──────────────────────────────────────────────────────────────
 
 function update()
-  -- tick fast while the relay-list stream is running so it finalises promptly
-  if rlActive then
-    noctalia.setUpdateInterval(600)
-    if noctalia.nowMs() - rlLastMs > 1000 then rlFinalize() end
-    return
-  end
-
   local iv = tonumber(noctalia.getConfig("poll_seconds")) or 3
   noctalia.setUpdateInterval(math.max(1, math.min(30, iv)) * 1000)
 
